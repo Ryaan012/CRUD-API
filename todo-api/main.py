@@ -1,6 +1,11 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 app = FastAPI()
+
+class TaskCreate(BaseModel):
+    title: str
 
 tasks = [
     {"id": 1, "title": "Buy groceries", "done": False},
@@ -30,3 +35,13 @@ def get_task(task_id: int):
         if task["id"] == task_id:
             return task
     raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+@app.post("/tasks")
+def create_task(task: TaskCreate):
+    if not task.title.strip():
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    
+    new_id = max(t["id"] for t in tasks) + 1 if tasks else 1
+    new_task = {"id": new_id, "title": task.title.strip(), "done": False}
+    tasks.append(new_task)
+    return JSONResponse(content=new_task, status_code=201)
