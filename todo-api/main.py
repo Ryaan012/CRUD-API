@@ -4,20 +4,14 @@ from pydantic import BaseModel
 from typing import Optional
 import sqlite3
 
-# ─── Database setup ──────────────────────────────────────────────────────────
-
 def get_db():
-    """Open a connection to tasks.db and return (conn, cursor)."""
     conn = sqlite3.connect("tasks.db")
-    conn.row_factory = sqlite3.Row   # lets you access columns by name: row["title"]
+    conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     return conn, cursor
 
 def init_db():
-    """Create the tasks table and seed 3 example tasks on first run only."""
     conn, cursor = get_db()
-
-    # Create table if it doesn't already exist
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS tasks (
             id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,32 +19,22 @@ def init_db():
             done  INTEGER NOT NULL DEFAULT 0
         )
     """)
-
-    # Seed only when the table is empty
     cursor.execute("SELECT COUNT(*) FROM tasks")
     count = cursor.fetchone()[0]
-
     if count == 0:
         seed_tasks = [
             ("Buy groceries",      0),
             ("Read FastAPI docs",  0),
             ("Build the CRUD API", 1),
         ]
-        cursor.executemany(
-            "INSERT INTO tasks (title, done) VALUES (?, ?)",
-            seed_tasks
-        )
+        cursor.executemany("INSERT INTO tasks (title, done) VALUES (?, ?)", seed_tasks)
         print("Seeded 3 example tasks.")
     else:
         print(f"Database already has {count} task(s) — skipping seed.")
-
     conn.commit()
     conn.close()
 
-# Run once at startup
 init_db()
-
-# ─── App ──────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Task API",
@@ -65,32 +49,40 @@ class TaskUpdate(BaseModel):
     title: Optional[str] = None
     done: Optional[bool] = None
 
-# ─── Routes (unchanged from A1 — storage not wired yet) ───────────────────────
-
-@app.get("/", summary="API info")
+@app.get("/")
 def read_root():
     return {"name": "Task API", "version": "2.0", "endpoints": ["/tasks"]}
 
-@app.get("/health", summary="Health check")
+@app.get("/health")
 def health_check():
     return {"status": "ok"}
 
-@app.get("/tasks", summary="List all tasks")
+@app.get("/tasks")
 def get_tasks():
-    return []   # placeholder — wired to DB in Stage 1
+    conn, cursor = get_db()
+    cursor.execute("SELECT * FROM tasks")
+    rows = cursor.fetchall()
+    conn.close()
+    return [{"id": r["id"], "title": r["title"], "done": bool(r["done"])} for r in rows]
 
-@app.get("/tasks/{task_id}", summary="Get one task")
+@app.get("/tasks/{task_id}")
 def get_task(task_id: int):
-    return {}   # placeholder — wired to DB in Stage 1
+    conn, cursor = get_db()
+    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
 
-@app.post("/tasks", summary="Create a task")
+@app.post("/tasks")
 def create_task(task: TaskCreate):
-    return {}   # placeholder — wired to DB in Stage 2
+    return {}
 
-@app.put("/tasks/{task_id}", summary="Update a task")
+@app.put("/tasks/{task_id}")
 def update_task(task_id: int, update: TaskUpdate):
-    return {}   # placeholder — wired to DB in Stage 3
+    return {}
 
-@app.delete("/tasks/{task_id}", summary="Delete a task")
+@app.delete("/tasks/{task_id}")
 def delete_task(task_id: int):
-    return Response(status_code=204)   # placeholder — wired to DB in Stage 3
+    return Response(status_code=204)
