@@ -77,8 +77,17 @@ def get_task(task_id: int):
 
 @app.post("/tasks")
 def create_task(task: TaskCreate):
-    return {}
-
+    if not task.title.strip():
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    conn, cursor = get_db()
+    cursor.execute(
+        "INSERT INTO tasks (title, done) VALUES (?, ?)",
+        (task.title.strip(), 0)
+    )
+    new_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return JSONResponse(content={"id": new_id, "title": task.title.strip(), "done": False}, status_code=201)
 @app.put("/tasks/{task_id}")
 def update_task(task_id: int, update: TaskUpdate):
     return {}
