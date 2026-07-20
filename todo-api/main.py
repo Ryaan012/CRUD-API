@@ -88,10 +88,36 @@ def create_task(task: TaskCreate):
     conn.commit()
     conn.close()
     return JSONResponse(content={"id": new_id, "title": task.title.strip(), "done": False}, status_code=201)
+
 @app.put("/tasks/{task_id}")
 def update_task(task_id: int, update: TaskUpdate):
-    return {}
+    if update.title is not None and not update.title.strip():
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    conn, cursor = get_db()
+    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
+    row = cursor.fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    new_title = update.title.strip() if update.title is not None else row["title"]
+    new_done = int(update.done) if update.done is not None else row["done"]
+    cursor.execute(
+        "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
+        (new_title, new_done, task_id)
+    )
+    conn.commit()
+    conn.close()
+    return {"id": task_id, "title": new_title, "done": bool(new_done)}
 
 @app.delete("/tasks/{task_id}")
 def delete_task(task_id: int):
+    conn, cursor = get_db()
+    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
+    row = cursor.fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+    cursor.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    conn.commit()
+    conn.close()
     return Response(status_code=204)
