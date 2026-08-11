@@ -2,44 +2,53 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from typing import Optional
-import sqlite3
+import psycopg
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 def get_db():
-    conn = sqlite3.connect("tasks.db")
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    return conn, cursor
+    conn = psycopg.connect(DATABASE_URL)
+    return conn
 
 def init_db():
-    conn, cursor = get_db()
-    cursor.execute("""
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS tasks (
-            id    INTEGER PRIMARY KEY AUTOINCREMENT,
+            id    SERIAL PRIMARY KEY,
             title TEXT    NOT NULL,
-            done  INTEGER NOT NULL DEFAULT 0
+            done  BOOLEAN NOT NULL DEFAULT FALSE
         )
     """)
-    cursor.execute("SELECT COUNT(*) FROM tasks")
-    count = cursor.fetchone()[0]
+    cur.execute("SELECT COUNT(*) FROM tasks")
+    count = cur.fetchone()[0]
     if count == 0:
         seed_tasks = [
-            ("Buy groceries",      0),
-            ("Read FastAPI docs",  0),
-            ("Build the CRUD API", 1),
+            ("Buy groceries",      False),
+            ("Read FastAPI docs",  False),
+            ("Build the CRUD API", True),
         ]
-        cursor.executemany("INSERT INTO tasks (title, done) VALUES (?, ?)", seed_tasks)
+        cur.executemany(
+            "INSERT INTO tasks (title, done) VALUES (%s, %s)",
+            seed_tasks
+        )
         print("Seeded 3 example tasks.")
     else:
         print(f"Database already has {count} task(s) — skipping seed.")
     conn.commit()
+    cur.close()
     conn.close()
 
 init_db()
 
 app = FastAPI(
     title="Task API",
-    description="A simple to-do list API built during FlyRank Week 2. Supports full CRUD — now backed by SQLite.",
-    version="2.0.0"
+    description="A simple to-do list API — now backed by PostgreSQL.",
+    version="3.0.0"
 )
 
 class TaskCreate(BaseModel):
@@ -51,7 +60,7 @@ class TaskUpdate(BaseModel):
 
 @app.get("/")
 def read_root():
-    return {"name": "Task API", "version": "2.0", "endpoints": ["/tasks"]}
+    return {"name": "Task API", "version": "3.0", "endpoints": ["/tasks"]}
 
 @app.get("/health")
 def health_check():
@@ -59,65 +68,77 @@ def health_check():
 
 @app.get("/tasks")
 def get_tasks():
-    conn, cursor = get_db()
-    cursor.execute("SELECT * FROM tasks")
-    rows = cursor.fetchall()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT id, title, done FROM tasks")
+    rows = cur.fetchall()
+    cur.close()
     conn.close()
-    return [{"id": r["id"], "title": r["title"], "done": bool(r["done"])} for r in rows]
+    return [{"id": r[0], "title": r[1], "done": r[2]} for r in rows]
 
 @app.get("/tasks/{task_id}")
 def get_task(task_id: int):
-    conn, cursor = get_db()
-    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
-    row = cursor.fetchone()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT id, title, done FROM tasks WHERE id = %s", (task_id,))
+    row = cur.fetchone()
+    cur.close()
     conn.close()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    return {"id": row["id"], "title": row["title"], "done": bool(row["done"])}
+    return {"id": row[0], "title": row[1], "done": row[2]}
 
 @app.post("/tasks")
 def create_task(task: TaskCreate):
     if not task.title.strip():
         raise HTTPException(status_code=400, detail="Title cannot be empty")
-    conn, cursor = get_db()
-    cursor.execute(
-        "INSERT INTO tasks (title, done) VALUES (?, ?)",
-        (task.title.strip(), 0)
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO tasks (title, done) VALUES (%s, %s) RETURNING id, title, done",
+        (task.title.strip(), False)
     )
-    new_id = cursor.lastrowid
+    row = cur.fetchone()
     conn.commit()
+    cur.close()
     conn.close()
-    return JSONResponse(content={"id": new_id, "title": task.title.strip(), "done": False}, status_code=201)
+    return JSONResponse(content={"id": row[0], "title": row[1], "done": row[2]}, status_code=201)
 
 @app.put("/tasks/{task_id}")
 def update_task(task_id: int, update: TaskUpdate):
     if update.title is not None and not update.title.strip():
         raise HTTPException(status_code=400, detail="Title cannot be empty")
-    conn, cursor = get_db()
-    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
-    row = cursor.fetchone()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT id, title, done FROM tasks WHERE id = %s", (task_id,))
+    row = cur.fetchone()
     if row is None:
+        cur.close()
         conn.close()
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    new_title = update.title.strip() if update.title is not None else row["title"]
-    new_done = int(update.done) if update.done is not None else row["done"]
-    cursor.execute(
-        "UPDATE tasks SET title = ?, done = ? WHERE id = ?",
+    new_title = update.title.strip() if update.title is not None else row[1]
+    new_done  = update.done if update.done is not None else row[2]
+    cur.execute(
+        "UPDATE tasks SET title = %s, done = %s WHERE id = %s",
         (new_title, new_done, task_id)
     )
     conn.commit()
+    cur.close()
     conn.close()
-    return {"id": task_id, "title": new_title, "done": bool(new_done)}
+    return {"id": task_id, "title": new_title, "done": new_done}
 
 @app.delete("/tasks/{task_id}")
 def delete_task(task_id: int):
-    conn, cursor = get_db()
-    cursor.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))
-    row = cursor.fetchone()
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT id FROM tasks WHERE id = %s", (task_id,))
+    row = cur.fetchone()
     if row is None:
+        cur.close()
         conn.close()
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
-    cursor.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
     conn.commit()
+    cur.close()
     conn.close()
     return Response(status_code=204)
